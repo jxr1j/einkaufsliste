@@ -1,10 +1,115 @@
 rules_version = '2';
 
-// Etappe 1: alles gesperrt. Die Zugriffe für Familien kommen mit Etappe 2.
+// Diesen Text vollständig in die Firebase-Konsole einfügen: Firestore → Regeln → Veröffentlichen.
+// Geprüft durch tests/rules.test.ts.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if false;
+
+    function signedIn() {
+      return request.auth != null;
     }
+    function familyPath(familyId) {
+      return /databases/$(database)/documents/families/$(familyId);
+    }
+    function memberPath(familyId, uid) {
+      return /databases/$(database)/documents/families/$(familyId)/members/$(uid);
+    }
+    function codePath(code) {
+      return /databases/$(database)/documents/codes/$(code);
+    }
+    function isMember(familyId) {
+      return signedIn() && exists(memberPath(familyId, request.auth.uid));
+    }
+    function isText(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    // Der Code ist die Dokument-ID. Wer ihn kennt, darf nachschauen, zu welcher Familie er gehört.
+    // Auflisten ist nicht erlaubt.
+    match /codes/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && code.matches('^[2-9A-HJKMNP-Z]{12}$')
+        && request.resource.data.keys().hasOnly(['familyId'])
+        && isText(request.resource.data.familyId, 1, 40)
+        && getAfter(familyPath(request.resource.data.familyId)).data.code == code
+        && existsAfter(memberPath(request.resource.data.familyId, request.auth.uid));
+      // Nur zusammen mit einem neuen Code
+      allow delete: if isMember(resource.data.familyId)
+        && getAfter(familyPath(resource.data.familyId)).data.code != code;
+    }
+
+    match /families/{familyId} {
+      allow get: if isMember(familyId);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['code', 'createdAt'])
+        && request.resource.data.createdAt is number
+        && request.resource.data.code is string
+        && getAfter(codePath(request.resource.data.code)).data.familyId == familyId
+        && existsAfter(memberPath(familyId, request.auth.uid));
+      allow update: if isMember(familyId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code', 'categoryOrder'])
+        && request.resource.data.code is string
+        && (!('categoryOrder' in request.resource.data)
+          || (request.resource.data.categoryOrder is list && request.resource.data.categoryOrder.size() <= 30))
+        && (request.resource.data.code == resource.data.code
+          || (getAfter(codePath(request.resource.data.code)).data.familyId == familyId
+            && !existsAfter(codePath(resource.data.code))));
+
+      match /members/{uid} {
+        // Den eigenen Eintrag darf man immer prüfen: So merkt die App, dass man entfernt wurde.
+        allow get: if signedIn() && (request.auth.uid == uid || isMember(familyId));
+        allow list: if isMember(familyId);
+        // Beitreten: nur sich selbst und nur mit dem gültigen Code dieser Familie
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['name', 'code', 'joinedAt'])
+          && isText(request.resource.data.name, 1, 30)
+          && request.resource.data.joinedAt is number
+          && ((resource != null && request.resource.data.code == resource.data.code)
+            || getAfter(codePath(request.resource.data.code)).data.familyId == familyId);
+        // Sich selbst jederzeit, andere nur, wenn gleichzeitig der Code erneuert wird
+        allow delete: if isMember(familyId)
+          && (request.auth.uid == uid
+            || getAfter(familyPath(familyId)).data.code != get(familyPath(familyId)).data.code);
+      }
+
+      match /lists/{listId} {
+        allow read, delete: if isMember(familyId);
+        allow create, update: if isMember(familyId)
+          && request.resource.data.keys().hasOnly(['name', 'createdAt'])
+          && isText(request.resource.data.name, 1, 40)
+          && request.resource.data.createdAt is number;
+      }
+
+      match /items/{itemId} {
+        allow read, delete: if isMember(familyId);
+        allow create, update: if isMember(familyId) && validItem(request.resource.data);
+      }
+      function validItem(item) {
+        return item.keys().hasOnly(['listId', 'name', 'qty', 'note', 'addedBy', 'addedByName', 'done', 'doneAt', 'createdAt'])
+          && isText(item.listId, 1, 40)
+          && isText(item.name, 1, 80)
+          && isText(item.qty, 0, 20)
+          && isText(item.note, 0, 200)
+          && isText(item.addedBy, 1, 128)
+          && isText(item.addedByName, 0, 30)
+          && item.done is bool
+          && (item.doneAt == null || item.doneAt is number)
+          && item.createdAt is number;
+      }
+
+      match /products/{key} {
+        allow read, delete: if isMember(familyId);
+        allow create, update: if isMember(familyId)
+          && request.resource.data.keys().hasOnly(['name', 'category', 'count', 'lastAt'])
+          && isText(request.resource.data.name, 1, 80)
+          && isText(request.resource.data.get('category', ''), 0, 20)
+          && request.resource.data.get('count', 0) is number
+          && request.resource.data.get('lastAt', 0) is number;
+      }
+    }
+
+    // Alles andere bleibt gesperrt, weil keine Regel es erlaubt.
   }
 }
