@@ -9,7 +9,7 @@ Entscheidungen und den Stand der Etappen. Sie wird nach jeder Etappe nachgeführ
   - [x] Vite, React, TypeScript, Tailwind, PWA mit Icons und Offline-Start
   - [x] Verbindungsanzeige (Anmeldung und Datenbank), gegen den Emulator geprüft
   - [x] Workflow für GitHub Pages
-  - [ ] Repository auf GitHub anlegen, Pages aktivieren
+  - [x] Repository auf GitHub angelegt, Pages aktiv: https://jxr1j.github.io/einkaufsliste/
   - [ ] Firebase-Projekt anlegen, Werte in `src/firebase-config.ts` eintragen
   - [ ] Auf dem Handy getestet
 - [ ] **2. Familie gründen und beitreten, Security Rules mit Tests, einfache Live-Liste**
