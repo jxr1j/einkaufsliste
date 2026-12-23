@@ -11,7 +11,7 @@ const base = '/einkaufsliste/';
 
 export default defineConfig({
   base,
-  build: { chunkSizeWarningLimit: 900 }, // Firebase ist gross, wird aber vom Service Worker gecacht
+  build: { chunkSizeWarningLimit: 1100 }, // Firebase ist gross, wird aber vom Service Worker gecacht
   define: {
     __APP_VERSION__: JSON.stringify(`${pkg.version} · ${new Date().toISOString().slice(0, 10)}`),
   },

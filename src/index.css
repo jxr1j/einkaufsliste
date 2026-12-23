@@ -6,9 +6,12 @@
 
 @layer base {
   html,
-  body,
-  #root {
+  body {
     height: 100%;
+    overflow: hidden;
+  }
+  #root {
+    height: var(--app-height, 100dvh);
   }
   body {
     @apply bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100;
@@ -26,6 +29,37 @@
   }
 }
 
+@utility btn {
+  @apply flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl px-4 text-lg font-semibold disabled:opacity-50;
+}
+
+@layer components {
+  .btn-primary {
+    @apply btn bg-green-700 text-white active:bg-green-800;
+  }
+  .btn-secondary {
+    @apply btn bg-stone-200 text-stone-900 active:bg-stone-300 dark:bg-stone-800 dark:text-stone-100 dark:active:bg-stone-700;
+  }
+  .btn-danger {
+    @apply btn bg-red-100 text-red-800 active:bg-red-200 dark:bg-red-950 dark:text-red-200 dark:active:bg-red-900;
+  }
+  .btn-icon {
+    @apply flex size-12 shrink-0 items-center justify-center rounded-full active:bg-stone-200 dark:active:bg-stone-800;
+  }
+  .field {
+    @apply min-h-14 w-full rounded-2xl border-2 border-stone-300 bg-white px-4 text-lg text-stone-900 outline-none placeholder:text-stone-500 focus:border-green-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100 dark:placeholder:text-stone-400 dark:focus:border-green-500;
+  }
+  .card {
+    @apply rounded-2xl bg-white p-5 shadow-sm dark:bg-stone-900;
+  }
+  .muted {
+    @apply text-stone-600 dark:text-stone-400;
+  }
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+}
 @utility pt-safe {
   padding-top: env(safe-area-inset-top);
 }

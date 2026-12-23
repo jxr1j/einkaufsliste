@@ -5,19 +5,18 @@ Entscheidungen und den Stand der Etappen. Sie wird nach jeder Etappe nachgeführ
 
 ## Stand der Etappen
 
-- [ ] **1. Grundgerüst, PWA, Deployment, Firebase-Einrichtung** (in Arbeit)
-  - [x] Vite, React, TypeScript, Tailwind, PWA mit Icons und Offline-Start
-  - [x] Verbindungsanzeige (Anmeldung und Datenbank), gegen den Emulator geprüft
-  - [x] Workflow für GitHub Pages
-  - [x] Repository auf GitHub angelegt, Pages aktiv: https://jxr1j.github.io/einkaufsliste/
-  - [x] Firebase-Projekt `einkaufsliste-3910c` angelegt, Werte in `src/firebase-config.ts`
-  - [ ] Auf dem Handy getestet
-- [ ] **2. Familie gründen und beitreten, Security Rules mit Tests, einfache Live-Liste**
-- [ ] **3. Mengen, Bearbeiten, Rückgängig, Offline-Verhalten**
-- [ ] **4. Abteilungen, mehrere Listen, Vorschläge**
-- [ ] **5. Einstellungen, Export als JSON, Feinschliff**
+Alle fünf Etappen sind gebaut. Auf Wunsch wurden 2 bis 5 ohne Zwischenhalt umgesetzt.
 
-Nach jeder Etappe anhalten, damit getestet werden kann.
+- [x] **1. Grundgerüst, PWA, Deployment, Firebase-Einrichtung**: https://jxr1j.github.io/einkaufsliste/,
+  Firebase-Projekt `einkaufsliste-3910c`
+- [x] **2. Familie gründen und beitreten, Security Rules mit Tests, Live-Liste**
+- [x] **3. Mengen, Bearbeiten, Rückgängig, Offline-Verhalten**
+- [x] **4. Abteilungen, mehrere Listen, Vorschläge**
+- [x] **5. Einstellungen, Export als JSON, Feinschliff**
+
+Offen:
+- [ ] `firestore.rules` in der Firebase-Konsole veröffentlichen (nach jeder Änderung an der Datei nötig)
+- [ ] Test auf echten Geräten, vor allem auf dem iPhone (Tastatur, Installation, Offline-Start)
 
 ## Befehle
 
@@ -25,7 +24,8 @@ Nach jeder Etappe anhalten, damit getestet werden kann.
 |---|---|
 | `npm run dev` | Lokal starten |
 | `npm run dev:emulator` | Lokal starten, mit Firebase-Emulator statt echter Datenbank (braucht Java 25) |
-| `npm test` | Tests |
+| `npm test` | Tests für Mengen, Kategorien, Code, Vorschläge und Export |
+| `npm run test:rules` | Tests der Security Rules im Firestore-Emulator (braucht Java 25) |
 | `npm run build` | Typprüfung und Build |
 
 Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
@@ -54,12 +54,27 @@ Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
 
 ```
 codes/{code}                  → verweist auf die Familie
-families/{id}                 Code, Reihenfolge der Abteilungen
-  members/{uid}               Name
-  lists/{id}                  Name
-    items/{id}                Artikel, Menge, Notiz, Kategorie, wer, abgehakt
-  products/{name}             wie oft gekauft, gemerkte Kategorie
+families/{id}                 code, categoryOrder, createdAt
+  members/{uid}               name, code (Nachweis beim Beitritt), joinedAt
+  lists/{id}                  name, createdAt
+  items/{id}                  listId, name, qty, note, addedBy, addedByName, done, doneAt, createdAt
+  products/{name}             name, count (wie oft gekauft), category (gelernt), lastAt
 ```
+
+- **Artikel liegen flach unter der Familie** mit `listId`, nicht unter der Liste. So reicht ein Abo für alle
+  Listen, und auch nie geöffnete Listen sind offline da.
+- **Die Kategorie steht nicht im Artikel,** sondern wird berechnet: gelernte Kategorie aus `products`, sonst
+  Wörterbuch. So gilt eine Änderung sofort überall.
+- **Zeitstempel kommen vom Gerät** (`Date.now()`), damit die Sortierung auch offline stimmt.
+- **Entfernt?** Die App erkennt es am eigenen Mitglied-Eintrag, den man immer lesen darf. Vor der
+  Kontrollabfrage müssen alle Abos enden, sonst liefert Firestore den alten Stand.
+
+### Aufbau
+
+- `src/domain/`: reine Logik ohne Firebase (Mengen, Wörterbuch, Code, Vorschläge), mit Tests
+- `src/data/`: Firestore. `actions.ts` wirkt sofort und offline, `family.ts` braucht Internet
+- `src/components/`: Oberfläche
+- `tests/rules.test.ts`: Security Rules
 
 ### Limits im Spark-Plan (geprüft Dezember 2026)
 
