@@ -10,7 +10,7 @@ Entscheidungen und den Stand der Etappen. Sie wird nach jeder Etappe nachgeführ
   - [x] Verbindungsanzeige (Anmeldung und Datenbank), gegen den Emulator geprüft
   - [x] Workflow für GitHub Pages
   - [x] Repository auf GitHub angelegt, Pages aktiv: https://jxr1j.github.io/einkaufsliste/
-  - [ ] Firebase-Projekt anlegen, Werte in `src/firebase-config.ts` eintragen
+  - [x] Firebase-Projekt `einkaufsliste-3910c` angelegt, Werte in `src/firebase-config.ts`
   - [ ] Auf dem Handy getestet
 - [ ] **2. Familie gründen und beitreten, Security Rules mit Tests, einfache Live-Liste**
 - [ ] **3. Mengen, Bearbeiten, Rückgängig, Offline-Verhalten**
