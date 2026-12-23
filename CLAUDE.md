@@ -1,0 +1,153 @@
+# Einkaufsliste
+
+Gemeinsame Einkaufslisten-App für die Familie (PWA). Diese Datei enthält den Auftrag, die
+Entscheidungen und den Stand der Etappen. Sie wird nach jeder Etappe nachgeführt.
+
+## Stand der Etappen
+
+- [ ] **1. Grundgerüst, PWA, Deployment, Firebase-Einrichtung** (in Arbeit)
+  - [x] Vite, React, TypeScript, Tailwind, PWA mit Icons und Offline-Start
+  - [x] Verbindungsanzeige (Anmeldung und Datenbank), gegen den Emulator geprüft
+  - [x] Workflow für GitHub Pages
+  - [ ] Repository auf GitHub anlegen, Pages aktivieren
+  - [ ] Firebase-Projekt anlegen, Werte in `src/firebase-config.ts` eintragen
+  - [ ] Auf dem Handy getestet
+- [ ] **2. Familie gründen und beitreten, Security Rules mit Tests, einfache Live-Liste**
+- [ ] **3. Mengen, Bearbeiten, Rückgängig, Offline-Verhalten**
+- [ ] **4. Abteilungen, mehrere Listen, Vorschläge**
+- [ ] **5. Einstellungen, Export als JSON, Feinschliff**
+
+Nach jeder Etappe anhalten, damit getestet werden kann.
+
+## Befehle
+
+| Befehl | Zweck |
+|---|---|
+| `npm run dev` | Lokal starten |
+| `npm run dev:emulator` | Lokal starten, mit Firebase-Emulator statt echter Datenbank (braucht Java 25) |
+| `npm test` | Tests |
+| `npm run build` | Typprüfung und Build |
+
+Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
+
+## Entscheidungen
+
+- **Basis-Pfad** `/einkaufsliste/` in `vite.config.ts`, muss dem Repository-Namen entsprechen.
+- **Datenstandort** Firestore `europe-west6` (Zürich), Standard Edition, Spark-Plan ohne Kreditkarte.
+- **Rechte:** Alle Mitglieder sind gleichberechtigt und dürfen auch andere entfernen. Nur die
+  Gründerin oder der Gründer wäre riskant: Nach einem Handyverlust wäre die Verwaltung blockiert.
+- **Entfernen erneuert den Code automatisch.** Sonst könnte die Person sofort wieder beitreten.
+- **Familiencode:** 12 Zeichen aus `23456789ABCDEFGHJKMNPQRSTUVWXYZ` (ohne 0/O, 1/I/L), kryptografisch
+  zufällig, angezeigt als `K7MP-X4RT-9HWC`, Gross- und Kleinschreibung egal. QR-Code öffnet die App
+  mit ausgefülltem Code; in Safari Hinweis, den Code in der installierten App einzugeben.
+- **Beitritt ohne Server:** Der Code ist die Dokument-ID in `codes/`. Einzeln lesbar, nicht
+  auflistbar. Die Rules prüfen beim Anlegen des Mitglieds, dass der Code zur Familie gehört.
+- **Handywechsel** ergibt ein neues Mitglied, das alte bleibt bis zum Entfernen in der Liste.
+- **Nur mit Internet:** gründen, beitreten, Mitglieder entfernen, Code erneuern. Alles an den
+  Listen geht offline; Schreibvorgänge werden dort nie mit `await` abgewartet.
+- **Security Rules** werden in der Firebase-Konsole eingefügt (kein Service-Account nötig).
+- **Schreibweise:** UI in Schweizer Schreibweise (ss statt ß), Guillemets «so».
+
+### Datenmodell
+
+```
+codes/{code}                  → verweist auf die Familie
+families/{id}                 Code, Reihenfolge der Abteilungen
+  members/{uid}               Name
+  lists/{id}                  Name
+    items/{id}                Artikel, Menge, Notiz, Kategorie, wer, abgehakt
+  products/{name}             wie oft gekauft, gemerkte Kategorie
+```
+
+### Limits im Spark-Plan (geprüft Dezember 2026)
+
+50'000 Lesevorgänge, 20'000 Schreibvorgänge und 20'000 Löschungen pro Tag, 1 GiB Speicher.
+`get()`/`exists()` in Rules zählen als Lesevorgang; höchstens 10 pro Anfrage, 20 pro Batch.
+Bei Überschreitung wird der Dienst pausiert, es entstehen keine Kosten.
+
+## Auftrag (Original)
+
+Baue mir eine gemeinsame Einkaufslisten-App für die Familie als Progressive Web App
+(PWA), optimiert fürs Smartphone. Alle Familienmitglieder sehen dieselben Listen und
+können sie gleichzeitig bearbeiten. Fokus: schnell, übersichtlich, mit einer Hand im
+Laden bedienbar, auch für Kinder und Grosseltern verständlich. Kein unnötiger Ballast.
+
+### Technik
+- React + TypeScript + Vite, Tailwind CSS
+- Firebase: Cloud Firestore für die Daten, Anonymous Auth für die Anmeldung.
+  Alles muss im kostenlosen Spark-Plan laufen. Prüfe die aktuellen Limits.
+- Firestore-Offline-Speicher aktivieren, Service Worker für die App selbst
+- Installierbar auf iOS und Android
+- Hell und dunkel je nach Handy-Einstellung, grosse Touch-Ziele
+- UI auf Deutsch, Schweizer Schreibweise (ss statt ß)
+- Deployment auf GitHub Pages einrichten (Basis-Pfad beachten)
+
+### 1. Familie und Zugang
+- Kein Passwort, keine E-Mail. Beim ersten Start: Namen eingeben, dann
+  "Familie gründen" oder "Mit Code beitreten".
+- Der Familiencode ist zufällig und nicht erratbar (mind. 12 Zeichen, ohne
+  verwechselbare Zeichen wie 0/O und 1/l), kopierbar und als QR-Code anzeigbar.
+- Den Code immer auch in der installierten App eingeben können, da iOS Safari und
+  installierte PWAs getrennt speichert. Beim Beitreten in Safari darauf hinweisen.
+- Wer das Handy wechselt, tritt mit dem Code einfach wieder bei.
+- In den Einstellungen: Mitglieder sehen und entfernen, Code erneuern (der alte
+  Code wird dabei ungültig).
+
+### 2. Sicherheit
+- Firestore Security Rules: Nur Mitglieder dürfen die Daten ihrer Familie lesen und
+  ändern. Beitreten geht nur mit gültigem Code. Codes und Familien dürfen nicht
+  auflistbar sein. Alles andere ist gesperrt, kein Testmodus.
+- Teste die Regeln mit dem Firebase Emulator, auch die verbotenen Zugriffe.
+- Die Firebase-Web-Konfiguration darf im Code stehen. Service-Account-Schlüssel
+  dürfen nie ins Repository.
+
+### 3. Einkaufsliste
+- Eingabefeld immer erreichbar. Nach dem Hinzufügen bleibt es aktiv, damit man
+  mehrere Artikel hintereinander eintippen kann.
+- Mengen erkennen: "2 Milch", "500 g Hackfleisch", "3x Joghurt".
+- Mehrere Artikel mit Komma trennen: "Brot, Butter, Eier".
+- Antippen = abhaken. Abgehakte Artikel rutschen nach unten in "Im Wagen".
+- Artikel bearbeiten: Name, Menge, Notiz (z. B. "die laktosefreie"), Kategorie.
+- Klein anzeigen, wer den Artikel hinzugefügt hat.
+- Steht ein Artikel schon offen auf der Liste, Hinweis statt Duplikat.
+- "Einkauf abschliessen" entfernt alle abgehakten Artikel.
+- Löschen und Abschliessen immer mit "Rückgängig".
+
+### 4. Sortierung nach Ladenabteilung
+- Automatisch einsortieren: Früchte & Gemüse, Brot, Milch & Eier, Fleisch & Fisch,
+  Vorräte, Tiefkühl, Getränke, Snacks, Haushalt, Drogerie, Sonstiges.
+- Lokales Wörterbuch, keine KI und kein externer Dienst. Auch Schweizer Begriffe
+  kennen (Rüebli, Poulet, Rahm, Gipfeli, Glace).
+- Ändert jemand die Kategorie, merkt sich die App das für die ganze Familie.
+- Reihenfolge der Abteilungen per Drag & Drop anpassbar.
+
+### 5. Mehrere Listen und Vorschläge
+- Mehrere Listen, z. B. "Migros", "Coop", "Baumarkt": anlegen, umbenennen, löschen.
+- Vorschläge beim Tippen aus früher gekauften Artikeln.
+- Häufig gekaufte Artikel mit einem Tipp hinzufügen.
+
+### 6. Synchronisation
+- Änderungen erscheinen bei allen innert weniger Sekunden ohne Neuladen.
+- Jeder Artikel ist ein eigenes Dokument, damit sich gleichzeitige Änderungen
+  nicht gegenseitig überschreiben.
+- Offline abhaken und hinzufügen funktioniert und wird später abgeglichen.
+  Dezente Anzeige, wenn man offline ist oder Änderungen noch ausstehen.
+- Die Oberfläche darf nie auf den Server warten. Batches statt Transaktionen
+  verwenden, da Transaktionen offline fehlschlagen.
+
+### Bewusst NICHT einbauen
+Push-Nachrichten, Preisvergleich, Rezepte, Chat, Werbung, Tracking.
+
+### Vorgehen
+Erstelle zuerst einen kurzen Plan und warte auf mein OK. Lege eine CLAUDE.md mit
+diesem Prompt, den Entscheidungen und dem Stand der Etappen an und halte sie aktuell.
+Baue dann in dieser Reihenfolge und halte nach jeder Etappe an, damit ich testen kann:
+1. Grundgerüst, PWA, Deployment, Firebase-Einrichtung. Führe mich dabei Schritt für
+   Schritt durch die Firebase-Konsole, ich habe das noch nie gemacht.
+2. Familie gründen und beitreten, Security Rules mit Tests, einfache Liste mit
+   Live-Synchronisation
+3. Mengen, Bearbeiten, Rückgängig, Offline-Verhalten
+4. Abteilungen, mehrere Listen, Vorschläge
+5. Einstellungen, Export als JSON, Feinschliff
+
+Schreibe Tests für Mengenerkennung, Kategorisierung und Security Rules.
