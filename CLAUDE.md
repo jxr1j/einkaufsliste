@@ -33,6 +33,8 @@ Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
 ## Entscheidungen
 
 - **Basis-Pfad** `/einkaufsliste/` in `vite.config.ts`, muss dem Repository-Namen entsprechen.
+- **Firebase statt Nostr:** Ein offenes Protokoll ohne Konto wurde geprüft und verworfen, weil öffentliche
+  Relays keine Verlässlichkeit garantieren. Nur die Einrichtung braucht ein Google-Konto, die Familie nicht.
 - **Datenstandort** Firestore `europe-west6` (Zürich), Standard Edition, Spark-Plan ohne Kreditkarte.
 - **Rechte:** Alle Mitglieder sind gleichberechtigt und dürfen auch andere entfernen. Nur die
   Gründerin oder der Gründer wäre riskant: Nach einem Handyverlust wäre die Verwaltung blockiert.
