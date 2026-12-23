@@ -15,7 +15,7 @@ Alle fünf Etappen sind gebaut. Auf Wunsch wurden 2 bis 5 ohne Zwischenhalt umge
 - [x] **5. Einstellungen, Export als JSON, Feinschliff**
 
 Offen:
-- [ ] `firestore.rules` in der Firebase-Konsole veröffentlichen (nach jeder Änderung an der Datei nötig)
+- [x] `firestore.rules` in der Firebase-Konsole veröffentlicht und an der echten App geprüft (nach jeder Änderung an der Datei erneut nötig)
 - [ ] Test auf echten Geräten, vor allem auf dem iPhone (Tastatur, Installation, Offline-Start)
 
 ## Befehle
