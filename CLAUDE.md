@@ -59,6 +59,8 @@ Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
   war, und erhöht die Menge nie von selbst. Nur bei unbekannten Produkten fragt die App nach dem Namen.
 - **Kamera bleibt nach dem Schliessen 60 Sekunden bereit** (`src/lib/camera.ts`), weil manche Handys bei jedem
   Einschalten neu um Erlaubnis fragen. Geht die App in den Hintergrund, schaltet sie sofort aus.
+- **Scharfstellen** (`src/lib/camera.ts`): Dauer-Autofokus, zweifacher Zoom und Full HD, soweit das Handy es kann, damit
+  man Abstand halten kann. Meldet die gewählte Rückkamera keinen Autofokus, nimmt die App eine andere und merkt sie sich.
 - **Gescannte Produkte bleiben auf dem Gerät** (`localStorage`, höchstens 500), nicht in Firestore. So braucht es
   keine neuen Security Rules, dafür lernt jedes Handy für sich.
 - **Schreibweise:** UI in Schweizer Schreibweise (ss statt ß), Guillemets «so».

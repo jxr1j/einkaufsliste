@@ -78,4 +78,64 @@ describe('openCamera', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(streams[0].track.readyState).toBe('ended');
   });
+
+  describe('Schärfe', () => {
+    const lens = (id: string, focusMode?: string[], zoom?: { min: number; max: number }) => {
+      const s = fakeStream();
+      return Object.assign(s, {
+        track: Object.assign(s.track, {
+          getCapabilities: () => ({ focusMode, zoom }),
+          getSettings: () => ({ deviceId: id }),
+          applyConstraints: vi.fn(async () => {}),
+        }),
+      });
+    };
+
+    it('schaltet Dauer-Autofokus und Zoom ein', async () => {
+      const main = lens('main', ['continuous', 'single-shot'], { min: 1, max: 10 });
+      getUserMedia.mockResolvedValueOnce(main);
+      const cam = await openCamera();
+      expect(main.track.applyConstraints).toHaveBeenCalledWith({ advanced: [{ focusMode: 'continuous', zoom: 2 }] });
+      cam.release();
+    });
+
+    it('zoomt nicht weiter, als die Kamera kann, und läuft auch bei einem Fehler', async () => {
+      const main = lens('main', undefined, { min: 1, max: 1.5 });
+      main.track.applyConstraints.mockRejectedValueOnce(new Error('x'));
+      vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+      getUserMedia.mockResolvedValueOnce(main);
+      const cam = await openCamera();
+      expect(main.track.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 1.5 }] });
+      expect(cam.stream).toBe(main);
+      cam.release();
+    });
+
+    it('nimmt statt einer Linse ohne Autofokus die andere Rückkamera', async () => {
+      const wide = lens('wide', ['manual']);
+      const main = lens('main', ['continuous']);
+      const store = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      });
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia,
+          enumerateDevices: async () => [
+            { kind: 'videoinput', deviceId: 'selfie', label: 'camera 1, facing front' },
+            { kind: 'videoinput', deviceId: 'wide', label: 'camera 2, facing back' },
+            { kind: 'videoinput', deviceId: 'main', label: 'camera 0, facing back' },
+          ],
+        },
+      });
+      getUserMedia.mockResolvedValueOnce(wide).mockResolvedValueOnce(main);
+      const cam = await openCamera();
+      expect(cam.stream).toBe(main);
+      expect(wide.track.readyState).toBe('ended');
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(store.get('einkaufsliste:camera')).toBe('main');
+      cam.release();
+    });
+  });
 });

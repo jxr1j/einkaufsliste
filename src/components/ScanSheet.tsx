@@ -4,7 +4,7 @@ import { findBarcode, rememberBarcode } from '../data/barcodes';
 import type { Item } from '../data/types';
 import { MAX_NAME, type Entry } from '../domain/parse';
 import { stepQty } from '../domain/quantity';
-import { openCamera, stopIdleCamera } from '../lib/camera';
+import { canRefocus, openCamera, refocus, stopIdleCamera } from '../lib/camera';
 import { isValidBarcode, lookupBarcode } from '../lib/openFoodFacts';
 import { Sheet } from './Sheet';
 import { ToastSlot } from './Toast';
@@ -65,6 +65,7 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
   const [task, setTask] = useState<Task | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [message, setMessage] = useState('');
+  const [tapFocus, setTapFocus] = useState(false);
 
   const start = (next: Task) => {
     busy.current = true;
@@ -162,6 +163,8 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
           if (code && !cancelled && isValidBarcode(code)) detected.current(code);
         });
         setCamera({ kind: 'scanning' });
+        // Was die Kamera kann, melden manche Browser erst kurz nach dem Start.
+        setTimeout(() => !cancelled && setTapFocus(canRefocus(stream)), 600);
       } catch (e) {
         if (cancelled) return;
         stop?.();
@@ -210,6 +213,10 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
           muted
           playsInline
           autoPlay
+          onClick={(e) => {
+            const stream = e.currentTarget.srcObject as MediaStream | null;
+            if (stream) void refocus(stream);
+          }}
           aria-label="Kamerabild"
           className={`absolute inset-0 size-full object-cover ${camera.kind === 'error' ? 'opacity-0' : ''}`}
         />
@@ -218,7 +225,7 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
             <div className="h-2/5 w-4/5 rounded-xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(0,0,0,0.35)]" />
           </div>
         )}
-        <div className={`absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center ${task ? 'bg-black/60' : ''}`}>
+        <div className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center ${task ? 'bg-black/60' : ''}`}>
           {camera.kind === 'error' ? (
             <>
               <CameraOff size={32} aria-hidden />
@@ -246,7 +253,7 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
         />
       ) : (
         <p role="status" className={`text-center ${message ? 'font-semibold break-words' : 'muted'}`}>
-          {message || (camera.kind === 'error' ? '' : 'Barcode in den Rahmen halten. Das Produkt kommt direkt auf die Liste.')}
+          {message || (camera.kind === 'error' ? '' : `Barcode mit 15 cm Abstand in den Rahmen halten.${tapFocus ? ' Unscharf? Aufs Bild tippen.' : ''}`)}
         </p>
       )}
       {camera.kind === 'error' && (
