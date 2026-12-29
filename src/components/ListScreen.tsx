@@ -18,6 +18,7 @@ import type { FamilyData } from '../data/useFamilyData';
 import { categoryLabel } from '../domain/categories';
 import { parseEntries, type Entry } from '../domain/parse';
 import { categoryOf, productKey } from '../domain/products';
+import { parseSpoken } from '../domain/spoken';
 import { AddBar } from './AddBar';
 import { EditItemSheet } from './EditItemSheet';
 import { ItemRow } from './ItemRow';
@@ -79,7 +80,7 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
   };
 
   const add = (entries: Entry[]) => {
-    if (!listId) return;
+    if (!listId) return [];
     const seen = new Set(openKeys);
     const fresh: Entry[] = [];
     const duplicates: Entry[] = [];
@@ -88,8 +89,8 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
       (seen.has(key) ? duplicates : fresh).push(entry);
       seen.add(key);
     }
-    if (fresh.length) addItems(familyId, listId, fresh, { uid, name: names.get(uid) ?? '' });
-    if (!duplicates.length) return;
+    const ids = fresh.length ? addItems(familyId, listId, fresh, { uid, name: names.get(uid) ?? '' }) : [];
+    if (!duplicates.length) return ids;
 
     const [first] = duplicates;
     const existing = open.find((i) => productKey(i.name) === productKey(first.name));
@@ -104,6 +105,18 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
     } else {
       toast(`«${first.name}» steht schon auf der Liste.`);
     }
+    return ids;
+  };
+
+  /** Beim Diktieren kann etwas falsch ankommen, darum sagt die App, was sie verstanden hat. */
+  const addDictated = (text: string) => {
+    const entries = parseSpoken(text);
+    const ids = add(entries);
+    if (ids.length === 0 || ids.length < entries.length) return; // `add` hat schon etwas gemeldet
+    toast(`Hinzugefügt: ${entries.map((e) => `${e.qty} ${e.name}`.trim()).join(', ')}`, {
+      label: 'Rückgängig',
+      run: () => deleteItems(familyId, ids.map((id) => ({ id }))),
+    });
   };
 
   const addScanned = (entry: Entry) => {
@@ -219,6 +232,7 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
           openKeys={openKeys}
           onAdd={(text) => add(parseEntries(text))}
           onScan={() => setScanOpen(true)}
+          onDictated={addDictated}
         />
       )}
 

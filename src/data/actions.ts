@@ -53,7 +53,7 @@ export function updateItem(familyId: string, itemId: string, changes: Partial<Pi
   track(updateDoc(doc(col(familyId, 'items'), itemId), changes));
 }
 
-export function deleteItems(familyId: string, items: Item[]) {
+export function deleteItems(familyId: string, items: Pick<Item, 'id'>[]) {
   inBatches(items, (batch, item) => batch.delete(doc(col(familyId, 'items'), item.id)));
 }
 

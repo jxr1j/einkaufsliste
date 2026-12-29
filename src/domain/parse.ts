@@ -19,6 +19,9 @@ const MULTIPACK = /^(\d+er(?:[- ]?pack)?)\s+(.+)$/i;
 const LEADING = new RegExp(String.raw`^(${NUMBER})\s*(?:([x×])|(${METRIC}|${PACKS})\.?)?(?:\s+(.*))?$`, 'i');
 const TRAILING = new RegExp(String.raw`^(.*\S)\s+(${NUMBER})\s*(?:([x×])|(${METRIC}|${PACKS})\.?)$`, 'i');
 const METRIC_ONLY = new RegExp(`^(?:${METRIC})$`, 'i');
+const UNIT_ONLY = new RegExp(`^(?:${METRIC}|${PACKS})$`, 'i');
+
+export const isUnit = (word: string) => UNIT_ONLY.test(word);
 
 function formatQty(number: string, unit: string | undefined): string {
   if (!unit) return number;

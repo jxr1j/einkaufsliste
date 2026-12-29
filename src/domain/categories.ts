@@ -83,3 +83,9 @@ export function categorize(name: string): CategoryId {
   }
   return 'other';
 }
+
+/** Steht genau dieses Wort im Wörterbuch? Anders als `categorize` ohne Raten über die Wortendung. */
+export function isKnownWord(word: string): boolean {
+  const parts = tokens(word);
+  return parts.length === 1 && (words.has(parts[0]) || words.has(stem(parts[0])));
+}
