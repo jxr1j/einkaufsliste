@@ -16,10 +16,11 @@ Alle fünf Etappen sind gebaut. Auf Wunsch wurden 2 bis 5 ohne Zwischenhalt umge
 
 Danach ergänzt:
 - [x] **Barcode-Scanner** neben dem Plus (Dezember 2026), Code aus `gymlog` übernommen
+- [x] **Diktieren** über das Mikrofon im Eingabefeld (Dezember 2026)
 
 Offen:
 - [x] `firestore.rules` in der Firebase-Konsole veröffentlicht und an der echten App geprüft (nach jeder Änderung an der Datei erneut nötig)
-- [ ] Test auf echten Geräten, vor allem auf dem iPhone (Tastatur, Installation, Offline-Start, Barcode-Scanner)
+- [ ] Test auf echten Geräten, vor allem auf dem iPhone (Tastatur, Installation, Offline-Start, Barcode-Scanner, Diktieren)
 
 ## Befehle
 
@@ -63,6 +64,9 @@ Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
   man Abstand halten kann. Meldet die gewählte Rückkamera keinen Autofokus, nimmt die App eine andere und merkt sie sich.
 - **Gescannte Produkte bleiben auf dem Gerät** (`localStorage`, höchstens 500), nicht in Firestore. So braucht es
   keine neuen Security Rules, dafür lernt jedes Handy für sich.
+- **Diktieren** nutzt die Spracherkennung des Browsers (`src/lib/useDictation.ts`). Sie läuft je nach Handy über
+  Google oder Apple und braucht Internet; ohne Unterstützung fehlt das Mikrofon. Sie hört nach jeder Pause weiter zu,
+  bis es still bleibt. `src/domain/spoken.ts` trennt die Artikel, auch ohne Komma, anhand von Mengen und Wörterbuch.
 - **Schreibweise:** UI in Schweizer Schreibweise (ss statt ß), Guillemets «so».
 
 ### Datenmodell
