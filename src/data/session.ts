@@ -1,6 +1,7 @@
 import { signInAnonymously } from 'firebase/auth';
 import { clearIndexedDbPersistence, terminate } from 'firebase/firestore';
 import { firebase } from '../lib/firebase';
+import { forgetBarcodes } from './barcodes';
 
 // Alle GitHub-Pages-Apps eines Kontos teilen sich den Speicher, darum das Präfix.
 const PREFIX = 'einkaufsliste:';
@@ -48,6 +49,7 @@ export async function clearSession() {
   clearing = true;
   localStorage.removeItem(FAMILY);
   localStorage.removeItem(LIST);
+  forgetBarcodes();
   sessionStorage.setItem(
     NOTICE,
     leaving

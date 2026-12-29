@@ -1,6 +1,8 @@
 export interface Entry {
   name: string;
   qty: string;
+  /** nur bei gescannten Produkten, z. B. die Marke */
+  note?: string;
 }
 
 export const MAX_NAME = 80;

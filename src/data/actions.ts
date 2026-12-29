@@ -27,12 +27,12 @@ export function addItems(familyId: string, listId: string, entries: Entry[], by:
   const now = Date.now();
   inBatches(
     entries.map((e, i) => ({ ...e, createdAt: now + i })),
-    (batch, { name, qty, createdAt }) =>
+    (batch, { name, qty, note = '', createdAt }) =>
       batch.set(doc(col(familyId, 'items')), {
         listId,
         name,
         qty,
-        note: '',
+        note,
         addedBy: by.uid,
         addedByName: by.name,
         done: false,

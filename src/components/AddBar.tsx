@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, ScanBarcode } from 'lucide-react';
 import type { Product } from '../domain/products';
 import { applySuggestion, frequentProducts, suggestProducts } from '../domain/products';
 
@@ -7,12 +7,13 @@ interface Props {
   products: ReadonlyMap<string, Product>;
   openKeys: ReadonlySet<string>;
   onAdd: (text: string) => void;
+  onScan: () => void;
 }
 
 // Ohne diesen Trick nimmt der Knopf dem Eingabefeld den Fokus weg und die Tastatur klappt zu.
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
-export function AddBar({ products, openKeys, onAdd }: Props) {
+export function AddBar({ products, openKeys, onAdd, onScan }: Props) {
   const [text, setText] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const typing = text.trim() !== '';
@@ -59,12 +60,20 @@ export function AddBar({ products, openKeys, onAdd }: Props) {
           onChange={(e) => setText(e.target.value)}
           maxLength={500}
           aria-label="Artikel hinzufügen"
-          placeholder="Artikel hinzufügen …"
+          placeholder="Neuer Artikel …"
           autoComplete="off"
           autoCapitalize="sentences"
           enterKeyHint="enter"
           className="field min-w-0 flex-1"
         />
+        <button
+          type="button"
+          onClick={onScan}
+          aria-label="Barcode scannen"
+          className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-stone-200 active:bg-stone-300 dark:bg-stone-800 dark:active:bg-stone-700"
+        >
+          <ScanBarcode size={28} />
+        </button>
         <button
           type="submit"
           onMouseDown={keepFocus}

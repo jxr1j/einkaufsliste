@@ -22,6 +22,7 @@ import { AddBar } from './AddBar';
 import { EditItemSheet } from './EditItemSheet';
 import { ItemRow } from './ItemRow';
 import { ListsSheet } from './ListsSheet';
+import { ScanSheet } from './ScanSheet';
 import { SyncStatus } from './SyncStatus';
 import { ToastSlot, useToast } from './Toast';
 
@@ -39,6 +40,7 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
   const { familyId, uid } = session;
   const [selectedId, setSelectedId] = useState(savedListId);
   const [listsOpen, setListsOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const toast = useToast();
@@ -76,12 +78,12 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
     rememberListId(id);
   };
 
-  const add = (text: string) => {
+  const add = (entries: Entry[]) => {
     if (!listId) return;
     const seen = new Set(openKeys);
     const fresh: Entry[] = [];
     const duplicates: Entry[] = [];
-    for (const entry of parseEntries(text)) {
+    for (const entry of entries) {
       const key = productKey(entry.name);
       (seen.has(key) ? duplicates : fresh).push(entry);
       seen.add(key);
@@ -204,8 +206,16 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
       </main>
 
       <ToastSlot />
-      {list && <AddBar products={data.products} openKeys={openKeys} onAdd={add} />}
+      {list && (
+        <AddBar
+          products={data.products}
+          openKeys={openKeys}
+          onAdd={(text) => add(parseEntries(text))}
+          onScan={() => setScanOpen(true)}
+        />
+      )}
 
+      {scanOpen && <ScanSheet onAdd={(entry) => add([entry])} onClose={() => setScanOpen(false)} />}
       {listsOpen && (
         <ListsSheet
           familyId={familyId}

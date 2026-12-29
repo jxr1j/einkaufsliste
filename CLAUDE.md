@@ -14,9 +14,12 @@ Alle fünf Etappen sind gebaut. Auf Wunsch wurden 2 bis 5 ohne Zwischenhalt umge
 - [x] **4. Abteilungen, mehrere Listen, Vorschläge**
 - [x] **5. Einstellungen, Export als JSON, Feinschliff**
 
+Danach ergänzt:
+- [x] **Barcode-Scanner** neben dem Plus (Dezember 2026), Code aus `gymlog` übernommen
+
 Offen:
 - [x] `firestore.rules` in der Firebase-Konsole veröffentlicht und an der echten App geprüft (nach jeder Änderung an der Datei erneut nötig)
-- [ ] Test auf echten Geräten, vor allem auf dem iPhone (Tastatur, Installation, Offline-Start)
+- [ ] Test auf echten Geräten, vor allem auf dem iPhone (Tastatur, Installation, Offline-Start, Barcode-Scanner)
 
 ## Befehle
 
@@ -48,6 +51,11 @@ Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
 - **Nur mit Internet:** gründen, beitreten, Mitglieder entfernen, Code erneuern. Alles an den
   Listen geht offline; Schreibvorgänge werden dort nie mit `await` abgewartet.
 - **Security Rules** werden in der Firebase-Konsole eingefügt (kein Service-Account nötig).
+- **Barcode-Scanner:** `@zxing/browser`, weil Safari auf dem iPhone keine eigene Erkennung hat. Wird erst beim
+  Scannen geladen. Name und Marke kommen von Open Food Facts, übertragen wird nur der Barcode; die Marke
+  landet in der Notiz. Vor dem Hinzufügen immer ein bearbeitbares Formular.
+- **Gescannte Produkte bleiben auf dem Gerät** (`localStorage`, höchstens 500), nicht in Firestore. So braucht es
+  keine neuen Security Rules, dafür lernt jedes Handy für sich.
 - **Schreibweise:** UI in Schweizer Schreibweise (ss statt ß), Guillemets «so».
 
 ### Datenmodell
