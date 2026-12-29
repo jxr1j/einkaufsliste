@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CameraOff, Loader2, ScanBarcode, WifiOff } from 'lucide-react';
 import { findBarcode, rememberBarcode } from '../data/barcodes';
 import { MAX_NAME, MAX_QTY, type Entry } from '../domain/parse';
+import { openCamera } from '../lib/camera';
 import { isValidBarcode, lookupBarcode } from '../lib/openFoodFacts';
 import { Sheet } from './Sheet';
 
@@ -86,22 +87,34 @@ export function ScanSheet({ onAdd, onClose }: Props) {
         if (cancelled || doneRef.current || !videoRef.current) return;
         const hints = new Map<unknown, unknown>([[DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8]]]);
         const reader = new BrowserMultiFormatOneDReader(hints as Map<never, never>, { delayBetweenScanAttempts: 120 });
-        const controls = await reader.decodeFromConstraints(
-          { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
-          videoRef.current,
-          (result) => {
-            if (!result || doneRef.current || cancelled) return;
-            const text = result.getText();
-            if (isValidBarcode(text)) onCode(text);
+        const { stream, release } = await openCamera();
+        const video = videoRef.current;
+        if (cancelled || doneRef.current || !video) return release();
+        // Nicht decodeFromStream: Das würde die Kamera beim Stoppen ganz ausschalten.
+        let scan: { stop: () => void } | undefined;
+        controlsRef.current = {
+          stop: () => {
+            scan?.stop();
+            video.srcObject = null;
+            release();
           },
-        );
-        if (cancelled || doneRef.current) controls.stop();
-        else {
-          controlsRef.current = controls;
-          setPhase({ kind: 'scanning' });
-        }
+        };
+        video.srcObject = stream;
+        await video.play();
+        if (cancelled || doneRef.current) return;
+        scan = reader.scan(video, (result) => {
+          if (!result || doneRef.current || cancelled) return;
+          const text = result.getText();
+          if (isValidBarcode(text)) onCode(text);
+        });
+        // Beim ersten Bild schon erkannt
+        if (doneRef.current) scan.stop();
+        else setPhase({ kind: 'scanning' });
       } catch (e) {
-        if (!cancelled && !doneRef.current) setPhase({ kind: 'camera', ...cameraError(e) });
+        if (cancelled || doneRef.current) return;
+        controlsRef.current?.stop();
+        controlsRef.current = null;
+        setPhase({ kind: 'camera', ...cameraError(e) });
       }
     })();
     return () => {
