@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KEEP_MS, openCamera, stopIdleCamera } from './camera';
+import { cameraFeatures, chooseNextLens, KEEP_MS, openCamera, setTorch, stopIdleCamera } from './camera';
 
 const fakeStream = () => {
   const track = { readyState: 'live', muted: false, stop: vi.fn(() => (track.readyState = 'ended')) };
@@ -80,11 +80,11 @@ describe('openCamera', () => {
   });
 
   describe('Schärfe', () => {
-    const lens = (id: string, focusMode?: string[], zoom?: { min: number; max: number }) => {
+    const lens = (id: string, focusMode?: string[], zoom?: { min: number; max: number }, torch?: boolean) => {
       const s = fakeStream();
       return Object.assign(s, {
         track: Object.assign(s.track, {
-          getCapabilities: () => ({ focusMode, zoom }),
+          getCapabilities: () => ({ focusMode, zoom, torch }),
           getSettings: () => ({ deviceId: id }),
           applyConstraints: vi.fn(async () => {}),
         }),
@@ -135,6 +135,66 @@ describe('openCamera', () => {
       expect(wide.track.readyState).toBe('ended');
       expect(getUserMedia).toHaveBeenCalledTimes(2);
       expect(store.get('einkaufsliste:camera')).toBe('main');
+      cam.release();
+    });
+
+    const twoLenses = () => {
+      const store = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      });
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia,
+          enumerateDevices: async () => [
+            { kind: 'videoinput', deviceId: 'a', label: 'Rückkamera' },
+            { kind: 'videoinput', deviceId: 'selfie', label: 'Frontkamera' },
+            { kind: 'videoinput', deviceId: 'b', label: 'Ultra-Weitwinkelkamera auf der Rückseite' },
+          ],
+        },
+      });
+      return store;
+    };
+    const asStream = (s: unknown) => s as MediaStream;
+
+    it('schaltet das Licht, ohne Fokus und Zoom zu verlieren', async () => {
+      const main = lens('main', ['continuous'], { min: 1, max: 4 }, true);
+      getUserMedia.mockResolvedValueOnce(main);
+      const cam = await openCamera();
+      expect(await setTorch(cam.stream, true)).toBe(true);
+      expect(main.track.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ focusMode: 'continuous', zoom: 2, torch: true }] });
+      await setTorch(cam.stream, false);
+      expect(main.track.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ focusMode: 'continuous', zoom: 2, torch: false }] });
+      cam.release();
+    });
+
+    it('wechselt reihum nur zwischen den Rückkameras und merkt sich die Wahl', async () => {
+      const store = twoLenses();
+      const [a, b] = [lens('a', undefined, { min: 1, max: 1 }), lens('b', undefined, { min: 1, max: 1 })];
+      getUserMedia.mockResolvedValueOnce(a).mockResolvedValueOnce(b);
+      const first = await openCamera();
+      expect(await cameraFeatures(first.stream)).toEqual({ refocus: false, torch: false, lenses: 2 });
+      expect(await chooseNextLens(first.stream)).toEqual({ number: 2, of: 2 });
+      first.release();
+      const second = await openCamera();
+      expect(a.track.readyState).toBe('ended');
+      expect(second.stream).toBe(b);
+      expect(getUserMedia.mock.lastCall![0].video.deviceId).toEqual({ exact: 'b' });
+      expect(await chooseNextLens(asStream(b))).toEqual({ number: 1, of: 2 });
+      expect(store.get('einkaufsliste:camera')).toBe('a');
+      second.release();
+    });
+
+    it('fällt auf die übliche Kamera zurück, wenn die gemerkte nicht startet', async () => {
+      const store = twoLenses();
+      store.set('einkaufsliste:camera', 'weg');
+      const main = lens('a', undefined, { min: 1, max: 1 });
+      getUserMedia.mockRejectedValueOnce(new DOMException('x', 'NotReadableError')).mockResolvedValueOnce(main);
+      const cam = await openCamera();
+      expect(cam.stream).toBe(main);
+      expect(store.has('einkaufsliste:camera')).toBe(false);
       cam.release();
     });
   });

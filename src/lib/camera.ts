@@ -6,6 +6,7 @@ export const KEEP_MS = 60_000;
 interface FocusCapabilities {
   focusMode?: string[];
   zoom?: { min: number; max: number };
+  torch?: boolean;
 }
 
 /** Mit Zoom hält man das Produkt weiter weg. Unter etwa 10 cm können viele Kameras nicht scharfstellen. */
@@ -49,6 +50,11 @@ function hasFixedFocus(stream: MediaStream): boolean {
   return Boolean(modes?.length) && !modes!.includes('continuous');
 }
 
+async function backCameras(): Promise<MediaDeviceInfo[]> {
+  const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  return all.filter((d) => d.kind === 'videoinput' && d.deviceId && /back|rear|rück|environment/i.test(d.label));
+}
+
 let searched = false;
 
 /** Handys mit mehreren Rückkameras geben manchmal die Weitwinkelkamera, und die hat oft keinen Autofokus. */
@@ -58,8 +64,8 @@ async function openLens(): Promise<MediaStream> {
     try {
       return await request({ exact: saved });
     } catch (e) {
-      if ((e as Error)?.name !== 'OverconstrainedError' && (e as Error)?.name !== 'NotFoundError') throw e;
-      saveLens(undefined); // die Kennung gilt nicht mehr
+      if ((e as Error)?.name === 'NotAllowedError') throw e;
+      saveLens(undefined); // Kennung ungültig oder Linse defekt: zurück zur üblichen Kamera
     }
   }
   const first = await request();
@@ -67,9 +73,7 @@ async function openLens(): Promise<MediaStream> {
   searched = true;
 
   const used = first.getVideoTracks()[0].getSettings().deviceId;
-  const others = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(
-    (d) => d.kind === 'videoinput' && d.deviceId && d.deviceId !== used && /back|rear|rück|environment/i.test(d.label),
-  );
+  const others = (await backCameras()).filter((d) => d.deviceId !== used);
   if (!others.length) return first;
   stopTracks(first); // Android öffnet nur eine Kamera aufs Mal
   for (const { deviceId } of others) {
@@ -87,38 +91,76 @@ async function openLens(): Promise<MediaStream> {
   return request();
 }
 
+let torchOn = false;
+
+/** Alles, was gelten soll: Jeder Aufruf von applyConstraints ersetzt den vorherigen ganz. */
+async function apply(track: MediaStreamTrack, focusMode = 'continuous'): Promise<boolean> {
+  const can = capabilities(track);
+  const settings: Record<string, unknown> = {};
+  if (can.focusMode?.includes(focusMode)) settings.focusMode = focusMode;
+  if (can.zoom && can.zoom.max > 1) settings.zoom = Math.min(Math.max(ZOOM, can.zoom.min), can.zoom.max);
+  if (can.torch) settings.torch = torchOn;
+  if (!Object.keys(settings).length || track.readyState !== 'live') return false;
+  try {
+    await track.applyConstraints({ advanced: [settings as MediaTrackConstraintSet] });
+    return true;
+  } catch (e) {
+    console.warn('Kamera-Einstellung nicht möglich', e);
+    return false;
+  }
+}
+
 /** Dauer-Autofokus und etwas Zoom, soweit das Handy es kann. Klappt es nicht, läuft die Kamera trotzdem. */
 async function sharpen(stream: MediaStream) {
   const track = stream.getVideoTracks()[0];
-  let can = capabilities(track);
-  if (!can.focusMode && !can.zoom) {
-    await wait(500); // manche Browser melden das erst nach dem Start
-    can = capabilities(track);
-  }
-  const settings: Record<string, unknown> = {};
-  if (can.focusMode?.includes('continuous')) settings.focusMode = 'continuous';
-  if (can.zoom && can.zoom.max > 1) settings.zoom = Math.min(Math.max(ZOOM, can.zoom.min), can.zoom.max);
-  if (Object.keys(settings).length && track.readyState === 'live') await apply(track, settings);
+  const can = capabilities(track);
+  if (!can.focusMode && !can.zoom) await wait(500); // manche Browser melden das erst nach dem Start
+  await apply(track);
 }
-
-const apply = (track: MediaStreamTrack, settings: Record<string, unknown>) =>
-  track
-    .applyConstraints({ advanced: [settings as MediaTrackConstraintSet] })
-    .catch((e: unknown) => console.warn('Kamera-Einstellung nicht möglich', e));
 
 /** Einmal neu scharfstellen, wie beim Antippen in der Kamera-App. Danach wieder dauernd. */
 export async function refocus(stream: MediaStream) {
   const track = stream.getVideoTracks()[0];
-  const modes = capabilities(track).focusMode;
-  if (!modes?.includes('single-shot')) return;
-  const { zoom } = track.getSettings() as { zoom?: number };
-  await apply(track, { focusMode: 'single-shot', ...(zoom ? { zoom } : {}) });
+  if (!capabilities(track).focusMode?.includes('single-shot')) return;
+  await apply(track, 'single-shot');
   await wait(1500);
-  if (track.readyState === 'live') await sharpen(stream);
+  await apply(track);
 }
 
-export const canRefocus = (stream: MediaStream) =>
-  Boolean(capabilities(stream.getVideoTracks()[0]).focusMode?.includes('single-shot'));
+export async function setTorch(stream: MediaStream, on: boolean): Promise<boolean> {
+  if (torchOn === on) return true;
+  torchOn = on;
+  const ok = await apply(stream.getVideoTracks()[0]);
+  if (!ok) torchOn = false;
+  return ok;
+}
+
+export interface CameraFeatures {
+  refocus: boolean;
+  torch: boolean;
+  /** Anzahl Rückkameras, zwischen denen man wechseln kann */
+  lenses: number;
+}
+
+export async function cameraFeatures(stream: MediaStream): Promise<CameraFeatures> {
+  const can = capabilities(stream.getVideoTracks()[0]);
+  return {
+    refocus: Boolean(can.focusMode?.includes('single-shot')),
+    torch: Boolean(can.torch),
+    lenses: (await backCameras()).length,
+  };
+}
+
+/** Beendet diese Kamera und merkt sich die nächste. Danach `openCamera` neu aufrufen. */
+export async function chooseNextLens(stream: MediaStream): Promise<{ number: number; of: number } | null> {
+  const lenses = await backCameras();
+  if (lenses.length < 2) return null;
+  const used = stream.getVideoTracks()[0].getSettings().deviceId;
+  const next = (lenses.findIndex((d) => d.deviceId === used) + 1) % lenses.length;
+  saveLens(lenses[next].deviceId);
+  stopNow();
+  return { number: next + 1, of: lenses.length };
+}
 
 let current: Promise<MediaStream> | null = null;
 let users = 0;
@@ -128,6 +170,7 @@ const isLive = (stream: MediaStream) => stream.getVideoTracks().some((t) => t.re
 
 function stopNow() {
   clearTimeout(timer);
+  torchOn = false;
   const old = current;
   current = null;
   old?.then(stopTracks).catch(() => {});

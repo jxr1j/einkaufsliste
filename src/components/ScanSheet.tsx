@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CameraOff, Loader2, Minus, Pencil, Plus, ScanBarcode, Trash2 } from 'lucide-react';
+import { CameraOff, Flashlight, FlashlightOff, Loader2, Minus, Pencil, Plus, ScanBarcode, SwitchCamera, Trash2 } from 'lucide-react';
 import { findBarcode, rememberBarcode } from '../data/barcodes';
 import type { Item } from '../data/types';
 import { MAX_NAME, type Entry } from '../domain/parse';
 import { stepQty } from '../domain/quantity';
-import { canRefocus, openCamera, refocus, stopIdleCamera } from '../lib/camera';
+import { cameraFeatures, chooseNextLens, openCamera, refocus, setTorch, stopIdleCamera, type CameraFeatures } from '../lib/camera';
 import { isValidBarcode, lookupBarcode } from '../lib/openFoodFacts';
 import { Sheet } from './Sheet';
 import { ToastSlot } from './Toast';
@@ -34,6 +34,8 @@ interface Row {
 
 /** So lange muss ein Strichcode aus dem Bild sein, bevor er wieder zählt. */
 const SAME_CODE_MS = 2000;
+
+const CAMERA_BUTTON = 'flex size-12 items-center justify-center rounded-full active:opacity-70';
 
 /** Macht aus Kamera- und Ladefehlern eine Meldung, mit der man etwas anfangen kann. */
 function cameraError(e: unknown): { title: string; text: string } {
@@ -65,7 +67,9 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
   const [task, setTask] = useState<Task | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [message, setMessage] = useState('');
-  const [tapFocus, setTapFocus] = useState(false);
+  const [features, setFeatures] = useState<CameraFeatures | null>(null);
+  const [light, setLight] = useState(false);
+  const switching = useRef(false);
 
   const start = (next: Task) => {
     busy.current = true;
@@ -131,6 +135,8 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
     let cancelled = false;
     let stop: (() => void) | undefined;
     setCamera({ kind: 'starting' });
+    setFeatures(null);
+    setLight(false);
     (async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera api'), { name: 'Unsupported' });
@@ -153,6 +159,7 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
           stop = undefined;
           scan?.stop();
           video.srcObject = null;
+          void setTorch(stream, false); // sonst leuchtet es weiter, solange die Kamera bereit bleibt
           release();
         };
         video.srcObject = stream;
@@ -164,7 +171,7 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
         });
         setCamera({ kind: 'scanning' });
         // Was die Kamera kann, melden manche Browser erst kurz nach dem Start.
-        setTimeout(() => !cancelled && setTapFocus(canRefocus(stream)), 600);
+        setTimeout(() => void cameraFeatures(stream).then((f) => !cancelled && setFeatures(f)), 600);
       } catch (e) {
         if (cancelled) return;
         stop?.();
@@ -192,6 +199,27 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
     };
   }, [run]);
 
+  const liveStream = () => videoRef.current?.srcObject as MediaStream | null | undefined;
+
+  const toggleLight = async () => {
+    const stream = liveStream();
+    if (!stream) return;
+    const ok = await setTorch(stream, !light);
+    setLight(ok && !light);
+    if (!ok) setMessage('Das Licht lässt sich gerade nicht einschalten.');
+  };
+
+  const switchCamera = async () => {
+    const stream = liveStream();
+    if (!stream || switching.current) return;
+    switching.current = true;
+    const lens = await chooseNextLens(stream);
+    switching.current = false;
+    if (!lens || !alive.current) return;
+    setMessage(`Kamera ${lens.number} von ${lens.of}`);
+    setRun((r) => r + 1);
+  };
+
   const shown = rows.flatMap((row) => {
     const item = items.find((i) => i.id === row.id);
     return item ? [{ ...row, item }] : [];
@@ -213,8 +241,8 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
           muted
           playsInline
           autoPlay
-          onClick={(e) => {
-            const stream = e.currentTarget.srcObject as MediaStream | null;
+          onClick={() => {
+            const stream = liveStream();
             if (stream) void refocus(stream);
           }}
           aria-label="Kamerabild"
@@ -241,6 +269,26 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
             camera.kind === 'starting' && <span>Kamera wird gestartet …</span>
           )}
         </div>
+        {camera.kind === 'scanning' && !task && (
+          <div className="absolute right-2 bottom-2 flex gap-2">
+            {features && features.lenses > 1 && (
+              <button type="button" onClick={() => void switchCamera()} aria-label="Andere Kamera" className={`${CAMERA_BUTTON} bg-black/60 text-white`}>
+                <SwitchCamera size={24} />
+              </button>
+            )}
+            {features?.torch && (
+              <button
+                type="button"
+                onClick={() => void toggleLight()}
+                aria-label="Licht"
+                aria-pressed={light}
+                className={`${CAMERA_BUTTON} ${light ? 'bg-white text-black' : 'bg-black/60 text-white'}`}
+              >
+                {light ? <Flashlight size={24} /> : <FlashlightOff size={24} />}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {task?.kind === 'ask' ? (
@@ -253,7 +301,7 @@ export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClo
         />
       ) : (
         <p role="status" className={`text-center ${message ? 'font-semibold break-words' : 'muted'}`}>
-          {message || (camera.kind === 'error' ? '' : `Barcode mit 15 cm Abstand in den Rahmen halten.${tapFocus ? ' Unscharf? Aufs Bild tippen.' : ''}`)}
+          {message || (camera.kind === 'error' ? '' : `Barcode mit 15 cm Abstand in den Rahmen halten.${features?.refocus ? ' Unscharf? Aufs Bild tippen.' : ''}`)}
         </p>
       )}
       {camera.kind === 'error' && (
