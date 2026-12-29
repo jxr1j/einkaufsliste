@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { setCategoryOrder } from '../data/actions';
+import { forgetPurchases, restorePurchases, setCategoryOrder } from '../data/actions';
 import { shareExport } from '../data/export';
 import { leaveFamily, renameMember, renewCode, UserError } from '../data/family';
 import type { Session } from '../data/session';
 import type { Member } from '../data/types';
 import type { FamilyData } from '../data/useFamilyData';
+import type { Product } from '../domain/products';
 import { CategoryOrder } from './CategoryOrder';
 import { CodeCard } from './CodeCard';
+import { FrequentItems } from './FrequentItems';
 import { InstallHint } from './InstallHint';
 import { ConfirmSheet } from './Sheet';
 import { ToastSlot, useToast } from './Toast';
@@ -18,7 +20,7 @@ interface Props {
   onClose: () => void;
 }
 
-type Dialog = { type: 'renew' } | { type: 'leave' } | { type: 'remove'; member: Member };
+type Dialog = { type: 'renew' } | { type: 'leave' } | { type: 'remove'; member: Member } | { type: 'reset' };
 
 export function SettingsScreen({ session, data, onClose }: Props) {
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -32,8 +34,19 @@ export function SettingsScreen({ session, data, onClose }: Props) {
     setError('');
   };
 
+  const forget = (products: Product[], message: string) => {
+    forgetPurchases(session.familyId, products);
+    toast(message, { label: 'Rückgängig', run: () => restorePurchases(session.familyId, products) });
+  };
+
   const confirm = async () => {
     if (!dialog) return;
+    if (dialog.type === 'reset') {
+      // geht auch offline, darum ohne Warten
+      forget([...data.products.values()].filter((p) => p.count > 0), 'Häufig gekaufte Artikel zurückgesetzt.');
+      close();
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -103,6 +116,12 @@ export function SettingsScreen({ session, data, onClose }: Props) {
           <CategoryOrder order={data.categoryOrder} onChange={(order) => setCategoryOrder(session.familyId, order)} />
         </section>
 
+        <FrequentItems
+          products={data.products}
+          onRemove={(p) => forget([p], `«${p.name}» wird nicht mehr vorgeschlagen.`)}
+          onReset={() => setDialog({ type: 'reset' })}
+        />
+
         <InstallHint />
 
         <section className="card space-y-3">
@@ -144,6 +163,12 @@ function confirmTexts(dialog: Dialog, alone: boolean) {
         title: `${dialog.member.name} entfernen?`,
         text: `${dialog.member.name} sieht eure Listen dann nicht mehr. Der Familiencode wird dabei erneuert, der alte ist ungültig.`,
         confirm: 'Entfernen',
+      };
+    case 'reset':
+      return {
+        title: 'Alle zurücksetzen?',
+        text: 'Die häufig gekauften Artikel verschwinden bei der ganzen Familie. Eure Listen und die Abteilungen bleiben.',
+        confirm: 'Zurücksetzen',
       };
     case 'leave':
       return {

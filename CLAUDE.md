@@ -17,6 +17,7 @@ Alle fünf Etappen sind gebaut. Auf Wunsch wurden 2 bis 5 ohne Zwischenhalt umge
 Danach ergänzt:
 - [x] **Barcode-Scanner** neben dem Plus (Dezember 2026), Code aus `gymlog` übernommen
 - [x] **Diktieren** über das Mikrofon im Eingabefeld (Dezember 2026)
+- [x] **Häufig gekaufte Artikel** in den Einstellungen einzeln löschen oder alle zurücksetzen (Dezember 2026)
 
 Offen:
 - [x] `firestore.rules` in der Firebase-Konsole veröffentlicht und an der echten App geprüft (nach jeder Änderung an der Datei erneut nötig)
@@ -69,6 +70,7 @@ Ein Push auf `main` testet, baut und veröffentlicht auf GitHub Pages.
 - **Diktieren** nutzt die Spracherkennung des Browsers (`src/lib/useDictation.ts`). Sie läuft je nach Handy über
   Google oder Apple und braucht Internet; ohne Unterstützung fehlt das Mikrofon. Sie hört nach jeder Pause weiter zu,
   bis es still bleibt. `src/domain/spoken.ts` trennt die Artikel, auch ohne Komma, anhand von Mengen und Wörterbuch.
+- **Häufig gekauft löschen** setzt `count` auf 0, wenn eine Abteilung gelernt wurde, sonst wird der Eintrag gelöscht.
 - **Schreibweise:** UI in Schweizer Schreibweise (ss statt ß), Guillemets «so».
 
 ### Datenmodell

@@ -1,7 +1,7 @@
 import { collection, doc, increment, setDoc, updateDoc, writeBatch, type WriteBatch } from 'firebase/firestore';
 import type { CategoryId } from '../domain/categories';
 import type { Entry } from '../domain/parse';
-import { productKey } from '../domain/products';
+import { productKey, type Product } from '../domain/products';
 import { firebase } from '../lib/firebase';
 import { track } from './sync';
 import type { Item, ItemFields, ShoppingList } from './types';
@@ -78,6 +78,22 @@ export function finishShopping(familyId: string, done: Item[]) {
 export function undoFinishShopping(familyId: string, done: Item[]) {
   restoreItems(familyId, done);
   countPurchases(familyId, done, -1);
+}
+
+/** Nimmt Artikel aus den Vorschlägen. Eine gelernte Abteilung bleibt erhalten, sonst verschwindet der Eintrag ganz. */
+export function forgetPurchases(familyId: string, products: Product[]) {
+  inBatches(products, (batch, { key, name, category }) => {
+    const ref = doc(col(familyId, 'products'), key);
+    if (category) batch.set(ref, { name, count: 0 }, { merge: true });
+    else batch.delete(ref);
+  });
+}
+
+/** Zählt dazu, statt zu überschreiben: Inzwischen kann jemand eingekauft haben. */
+export function restorePurchases(familyId: string, products: Product[]) {
+  inBatches(products, (batch, { key, name, count }) =>
+    batch.set(doc(col(familyId, 'products'), key), { name, count: increment(count) }, { merge: true }),
+  );
 }
 
 /** Gilt für die ganze Familie und auch für künftige Artikel mit diesem Namen. */

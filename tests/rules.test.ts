@@ -163,6 +163,7 @@ describe('Daten der Familie', () => {
       setDoc(doc(db, 'families/f1/products/brot'), { name: 'Brot', count: increment(1), lastAt: 2 }, { merge: true }),
     );
     await assertSucceeds(setDoc(doc(db, 'families/f1/products/milch'), { name: 'Milch', category: 'drinks' }, { merge: true }));
+    await assertSucceeds(setDoc(doc(db, 'families/f1/products/milch'), { name: 'Milch', count: 0 }, { merge: true }));
   });
 
   it.each([['fremd'], [null]])('Nicht-Mitglieder (%s) dürfen nichts', async (uid) => {
