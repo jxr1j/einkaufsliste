@@ -23,12 +23,14 @@ function inBatches<T>(entries: T[], write: (batch: WriteBatch, entry: T) => void
 
 const fields = ({ id: _id, ...rest }: Item): ItemFields => rest;
 
-export function addItems(familyId: string, listId: string, entries: Entry[], by: { uid: string; name: string }) {
+/** Liefert die IDs der neuen Artikel, in der Reihenfolge der Einträge. */
+export function addItems(familyId: string, listId: string, entries: Entry[], by: { uid: string; name: string }): string[] {
   const now = Date.now();
+  const refs = entries.map(() => doc(col(familyId, 'items')));
   inBatches(
-    entries.map((e, i) => ({ ...e, createdAt: now + i })),
-    (batch, { name, qty, note = '', createdAt }) =>
-      batch.set(doc(col(familyId, 'items')), {
+    entries.map((e, i) => ({ ...e, ref: refs[i], createdAt: now + i })),
+    (batch, { ref, name, qty, note = '', createdAt }) =>
+      batch.set(ref, {
         listId,
         name,
         qty,
@@ -40,6 +42,7 @@ export function addItems(familyId: string, listId: string, entries: Entry[], by:
         createdAt,
       } satisfies ItemFields),
   );
+  return refs.map((r) => r.id);
 }
 
 export function setDone(familyId: string, itemId: string, done: boolean) {

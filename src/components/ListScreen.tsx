@@ -106,6 +106,13 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
     }
   };
 
+  const addScanned = (entry: Entry) => {
+    const existing = open.find((i) => productKey(i.name) === productKey(entry.name));
+    if (existing) return { id: existing.id, existed: true };
+    const [id] = addItems(familyId, listId!, [entry], { uid, name: names.get(uid) ?? '' });
+    return { id, existed: false };
+  };
+
   const toggle = useCallback((item: Item) => setDone(familyId, item.id, !item.done), [familyId]);
   const edit = useCallback((item: Item) => setEditId(item.id), []);
 
@@ -215,7 +222,17 @@ export function ListScreen({ session, data, offline, onOpenSettings }: Props) {
         />
       )}
 
-      {scanOpen && <ScanSheet onAdd={(entry) => add([entry])} onClose={() => setScanOpen(false)} />}
+      {scanOpen && list && (
+        <ScanSheet
+          items={open}
+          paused={!!editItem}
+          onAdd={addScanned}
+          onQty={(item, qty) => updateItem(familyId, item.id, { qty })}
+          onEdit={edit}
+          onRemove={remove}
+          onClose={() => setScanOpen(false)}
+        />
+      )}
       {listsOpen && (
         <ListsSheet
           familyId={familyId}

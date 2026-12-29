@@ -1,23 +1,39 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CameraOff, Loader2, ScanBarcode, WifiOff } from 'lucide-react';
+import { CameraOff, Loader2, Minus, Pencil, Plus, ScanBarcode, Trash2 } from 'lucide-react';
 import { findBarcode, rememberBarcode } from '../data/barcodes';
-import { MAX_NAME, MAX_QTY, type Entry } from '../domain/parse';
-import { openCamera } from '../lib/camera';
+import type { Item } from '../data/types';
+import { MAX_NAME, type Entry } from '../domain/parse';
+import { stepQty } from '../domain/quantity';
+import { openCamera, stopIdleCamera } from '../lib/camera';
 import { isValidBarcode, lookupBarcode } from '../lib/openFoodFacts';
 import { Sheet } from './Sheet';
+import { ToastSlot } from './Toast';
 
 interface Props {
-  onAdd: (entry: Entry) => void;
+  items: Item[];
+  /** Ein anderes Fenster liegt darüber: nicht weiterscannen. */
+  paused: boolean;
+  /** Setzt das Produkt auf die Liste. `existed`: Es stand schon dort. */
+  onAdd: (entry: Entry) => { id: string; existed: boolean };
+  onQty: (item: Item, qty: string) => void;
+  onEdit: (item: Item) => void;
+  onRemove: (item: Item) => void;
   onClose: () => void;
 }
 
-type Phase =
-  | { kind: 'starting' }
-  | { kind: 'scanning' }
-  | { kind: 'camera'; title: string; text: string }
-  | { kind: 'looking'; code: string }
-  | { kind: 'failed'; code: string; offline: boolean; text: string }
-  | { kind: 'product'; code: string; name: string; note: string; hint?: string };
+type Camera = { kind: 'starting' } | { kind: 'scanning' } | { kind: 'error'; title: string; text: string };
+
+/** Was gerade zwischen zwei Scans passiert. Solange wird nichts Neues erkannt. */
+type Task = { kind: 'looking' } | { kind: 'ask'; code: string; note: string; text: string; retry: boolean };
+
+interface Row {
+  id: string;
+  code: string;
+  existed: boolean;
+}
+
+/** So lange muss ein Strichcode aus dem Bild sein, bevor er wieder zählt. */
+const SAME_CODE_MS = 2000;
 
 /** Macht aus Kamera- und Ladefehlern eine Meldung, mit der man etwas anfangen kann. */
 function cameraError(e: unknown): { title: string; text: string } {
@@ -38,45 +54,82 @@ function cameraError(e: unknown): { title: string; text: string } {
   return { title: 'Kamera startet nicht', text: manual };
 }
 
-/** Barcode-Scanner aus GymLog: zuerst auf dem Gerät nachsehen, dann bei Open Food Facts. */
-export function ScanSheet({ onAdd, onClose }: Props) {
+/** Barcode-Scanner aus GymLog. Bleibt offen, bis man ihn schliesst: Jedes erkannte Produkt kommt direkt auf die Liste. */
+export function ScanSheet({ items, paused, onAdd, onQty, onEdit, onRemove, onClose }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const controlsRef = useRef<{ stop: () => void } | null>(null);
-  const doneRef = useRef(false);
+  const alive = useRef(true);
+  const busy = useRef(false);
+  const lastSeen = useRef({ code: '', at: 0 });
   const [run, setRun] = useState(0);
-  const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
-  const [manual, setManual] = useState('');
-  const [manualError, setManualError] = useState(false);
+  const [camera, setCamera] = useState<Camera>({ kind: 'starting' });
+  const [task, setTask] = useState<Task | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [message, setMessage] = useState('');
 
-  const lookup = async (code: string) => {
-    const known = findBarcode(code);
-    if (known) return setPhase({ kind: 'product', code, ...known });
-    setPhase({ kind: 'looking', code });
-    const r = await lookupBarcode(code);
-    if (r.kind === 'found') setPhase({ kind: 'product', code, name: r.name.slice(0, MAX_NAME).trim(), note: r.brand.slice(0, 200) });
-    else if (r.kind === 'notFound')
-      setPhase({ kind: 'product', code, name: '', note: '', hint: 'Dieses Produkt ist noch nicht bekannt. Gib ihm einen Namen, dann erkennt es dieses Handy beim nächsten Mal.' });
-    else
-      setPhase({
-        kind: 'failed',
-        code,
-        offline: r.kind === 'offline',
-        text: r.kind === 'offline' ? 'Das Produkt kann gerade nicht nachgeschlagen werden.' : r.message,
-      });
+  const start = (next: Task) => {
+    busy.current = true;
+    setTask(next);
+  };
+  const finish = () => {
+    busy.current = false;
+    setTask(null);
   };
 
-  const onCode = (code: string) => {
-    doneRef.current = true;
-    controlsRef.current?.stop();
-    controlsRef.current = null;
+  const add = (code: string, name: string, note: string) => {
+    rememberBarcode(code, { name, note });
+    const { id, existed } = onAdd({ name, qty: '', note });
+    setRows((old) => [old.find((r) => r.id === id) ?? { id, code, existed }, ...old.filter((r) => r.id !== id)]);
+    setMessage(existed ? `«${name}» steht schon auf der Liste.` : `«${name}» hinzugefügt.`);
+    finish();
+  };
+
+  const lookup = async (code: string) => {
+    setMessage('');
+    const known = findBarcode(code);
+    if (known) return add(code, known.name, known.note);
+    start({ kind: 'looking' });
+    const r = await lookupBarcode(code);
+    if (!alive.current) return; // inzwischen geschlossen
+    if (r.kind === 'found' && r.name) return add(code, r.name.slice(0, MAX_NAME).trim(), r.brand.slice(0, 200));
+    start({
+      kind: 'ask',
+      code,
+      note: r.kind === 'found' ? r.brand.slice(0, 200) : '',
+      retry: r.kind === 'offline' || r.kind === 'error',
+      text:
+        r.kind === 'offline'
+          ? 'Keine Internetverbindung. Gib dem Produkt selbst einen Namen.'
+          : r.kind === 'error'
+            ? `${r.message} Gib dem Produkt selbst einen Namen.`
+            : 'Dieses Produkt ist noch nicht bekannt. Gib ihm einen Namen, dann erkennt es dieses Handy beim nächsten Mal.',
+    });
+  };
+
+  const onDetected = (code: string) => {
+    const now = Date.now();
+    const same = lastSeen.current.code === code && now - lastSeen.current.at < SAME_CODE_MS;
+    if (same || !(busy.current || paused)) lastSeen.current = { code, at: now };
+    if (same || busy.current || paused) return;
     navigator.vibrate?.(40);
     void lookup(code);
   };
+  // Der Scanner läuft über viele Renderings hinweg und braucht immer den neusten Stand.
+  const detected = useRef(onDetected);
+  useEffect(() => {
+    detected.current = onDetected;
+  });
 
   useEffect(() => {
-    doneRef.current = false;
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
-    setPhase({ kind: 'starting' });
+    let stop: (() => void) | undefined;
+    setCamera({ kind: 'starting' });
     (async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera api'), { name: 'Unsupported' });
@@ -84,81 +137,70 @@ export function ScanSheet({ onAdd, onClose }: Props) {
           import('@zxing/browser'),
           import('@zxing/library'),
         ]);
-        if (cancelled || doneRef.current || !videoRef.current) return;
+        if (cancelled) return;
         const hints = new Map<unknown, unknown>([[DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8]]]);
-        const reader = new BrowserMultiFormatOneDReader(hints as Map<never, never>, { delayBetweenScanAttempts: 120 });
+        const reader = new BrowserMultiFormatOneDReader(hints as Map<never, never>, {
+          delayBetweenScanAttempts: 120,
+          delayBetweenScanSuccess: 300,
+        });
         const { stream, release } = await openCamera();
         const video = videoRef.current;
-        if (cancelled || doneRef.current || !video) return release();
+        if (cancelled || !video) return release();
         // Nicht decodeFromStream: Das würde die Kamera beim Stoppen ganz ausschalten.
         let scan: { stop: () => void } | undefined;
-        controlsRef.current = {
-          stop: () => {
-            scan?.stop();
-            video.srcObject = null;
-            release();
-          },
+        stop = () => {
+          stop = undefined;
+          scan?.stop();
+          video.srcObject = null;
+          release();
         };
         video.srcObject = stream;
         await video.play();
-        if (cancelled || doneRef.current) return;
+        if (cancelled) return;
         scan = reader.scan(video, (result) => {
-          if (!result || doneRef.current || cancelled) return;
-          const text = result.getText();
-          if (isValidBarcode(text)) onCode(text);
+          const code = result?.getText();
+          if (code && !cancelled && isValidBarcode(code)) detected.current(code);
         });
-        // Beim ersten Bild schon erkannt
-        if (doneRef.current) scan.stop();
-        else setPhase({ kind: 'scanning' });
+        setCamera({ kind: 'scanning' });
       } catch (e) {
-        if (cancelled || doneRef.current) return;
-        controlsRef.current?.stop();
-        controlsRef.current = null;
-        setPhase({ kind: 'camera', ...cameraError(e) });
+        if (cancelled) return;
+        stop?.();
+        setCamera({ kind: 'error', ...cameraError(e) });
       }
     })();
+
+    // Gesperrtes Handy oder andere App: Das Bild friert danach oft ein, darum aus- und neu einschalten.
+    let sleeping = false;
+    const onVisibility = () => {
+      if (document.hidden && stop) {
+        sleeping = true;
+        stop();
+        stopIdleCamera();
+      } else if (!document.hidden && sleeping) {
+        sleeping = false;
+        setRun((r) => r + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
-      controlsRef.current?.stop();
-      controlsRef.current = null;
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop?.();
     };
-    // startet nur neu, wenn man nochmals scannen will
   }, [run]);
 
-  const rescan = () => {
-    setManual('');
-    setManualError(false);
-    setRun((r) => r + 1);
-  };
+  const shown = rows.flatMap((row) => {
+    const item = items.find((i) => i.id === row.id);
+    return item ? [{ ...row, item }] : [];
+  });
 
-  const submitManual = (e: FormEvent) => {
-    e.preventDefault();
-    const code = manual.replace(/\D/g, '');
-    if (isValidBarcode(code)) onCode(code);
-    else setManualError(true);
-  };
-
-  if (phase.kind === 'product') {
-    return (
-      <Sheet title="Produkt hinzufügen" onClose={onClose}>
-        <ProductForm
-          key={phase.code}
-          initial={phase}
-          hint={phase.hint}
-          onSubmit={(entry) => {
-            rememberBarcode(phase.code, { name: entry.name, note: entry.note ?? '' });
-            onAdd(entry);
-            onClose();
-          }}
-        />
-        <button type="button" onClick={rescan} className="btn-secondary">
-          <ScanBarcode size={22} /> Anderes Produkt scannen
-        </button>
-      </Sheet>
-    );
-  }
-
-  const cameraVisible = phase.kind === 'starting' || phase.kind === 'scanning';
+  // Korrigiert man den Namen, soll der nächste Scan ihn kennen.
+  useEffect(() => {
+    for (const { code, existed, item } of shown) {
+      const known = findBarcode(code);
+      if (!existed && (known?.name !== item.name || known.note !== item.note)) rememberBarcode(code, item);
+    }
+  });
 
   return (
     <Sheet title="Barcode scannen" onClose={onClose}>
@@ -169,141 +211,222 @@ export function ScanSheet({ onAdd, onClose }: Props) {
           playsInline
           autoPlay
           aria-label="Kamerabild"
-          className={`absolute inset-0 size-full object-cover ${cameraVisible ? '' : 'opacity-0'}`}
+          className={`absolute inset-0 size-full object-cover ${camera.kind === 'error' ? 'opacity-0' : ''}`}
         />
-        {cameraVisible && (
+        {camera.kind !== 'error' && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden>
             <div className="h-2/5 w-4/5 rounded-xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(0,0,0,0.35)]" />
           </div>
         )}
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center" role="status">
-          {phase.kind === 'starting' && <span>Kamera wird gestartet …</span>}
-          {phase.kind === 'looking' && (
+        <div className={`absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center ${task ? 'bg-black/60' : ''}`}>
+          {camera.kind === 'error' ? (
+            <>
+              <CameraOff size={32} aria-hidden />
+              <span className="font-semibold">{camera.title}</span>
+              <span className="text-sm text-stone-300">{camera.text}</span>
+            </>
+          ) : task?.kind === 'looking' ? (
             <>
               <Loader2 size={32} className="animate-spin" aria-hidden />
               <span>Suche Produkt …</span>
             </>
-          )}
-          {phase.kind === 'camera' && (
-            <>
-              <CameraOff size={32} aria-hidden />
-              <span className="font-semibold">{phase.title}</span>
-              <span className="text-sm text-stone-300">{phase.text}</span>
-            </>
-          )}
-          {phase.kind === 'failed' && (
-            <>
-              <WifiOff size={32} aria-hidden />
-              <span className="font-semibold">{phase.offline ? 'Keine Internetverbindung' : 'Nachschlagen fehlgeschlagen'}</span>
-              <span className="text-sm text-stone-300">{phase.text}</span>
-            </>
+          ) : (
+            camera.kind === 'starting' && <span>Kamera wird gestartet …</span>
           )}
         </div>
       </div>
 
-      {cameraVisible && <p className="muted text-center">Barcode in den Rahmen halten. Er wird automatisch erkannt.</p>}
-
-      {phase.kind === 'failed' && (
-        <>
-          <button type="button" onClick={() => setPhase({ kind: 'product', code: phase.code, name: '', note: '' })} className="btn-primary">
-            Namen selbst eingeben
-          </button>
-          <button type="button" onClick={() => void lookup(phase.code)} className="btn-secondary">
-            Nochmals suchen
-          </button>
-        </>
+      {task?.kind === 'ask' ? (
+        <AskName
+          key={task.code}
+          text={task.text}
+          onSubmit={(name) => add(task.code, name, task.note)}
+          onRetry={task.retry ? () => void lookup(task.code) : undefined}
+          onSkip={finish}
+        />
+      ) : (
+        <p role="status" className={`text-center ${message ? 'font-semibold break-words' : 'muted'}`}>
+          {message || (camera.kind === 'error' ? '' : 'Barcode in den Rahmen halten. Das Produkt kommt direkt auf die Liste.')}
+        </p>
       )}
-      {phase.kind === 'camera' && (
-        <button type="button" onClick={rescan} className="btn-secondary">
+      {camera.kind === 'error' && (
+        <button type="button" onClick={() => setRun((r) => r + 1)} className="btn-secondary">
           <ScanBarcode size={22} /> Nochmals versuchen
         </button>
       )}
 
-      {(cameraVisible || phase.kind === 'camera') && (
-        <form onSubmit={submitManual} className="space-y-1">
-          <label htmlFor="manual-barcode" className="font-medium">
-            Oder Nummer eintippen
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="manual-barcode"
-              value={manual}
-              onChange={(e) => {
-                setManual(e.target.value);
-                setManualError(false);
+      <ToastSlot />
+      {shown.length > 0 && (
+        <ul
+          aria-label="Gescannte Produkte"
+          className="divide-y divide-stone-200 overflow-hidden rounded-2xl bg-white shadow-sm dark:divide-stone-800 dark:bg-stone-900"
+        >
+          {shown.map(({ item, existed }) => (
+            <ScannedRow
+              key={item.id}
+              item={item}
+              existed={existed}
+              onQty={(qty) => onQty(item, qty)}
+              onEdit={() => onEdit(item)}
+              onRemove={() => {
+                onRemove(item);
+                setMessage('');
               }}
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={20}
-              placeholder="8 oder 13 Ziffern"
-              aria-invalid={manualError}
-              aria-describedby={manualError ? 'manual-barcode-error' : undefined}
-              className="field min-w-0 flex-1"
             />
-            <button type="submit" disabled={!manual.trim()} className="btn-secondary w-auto shrink-0">
-              Suchen
-            </button>
-          </div>
-          {manualError && (
-            <p id="manual-barcode-error" role="alert" className="font-medium text-red-700 dark:text-red-300">
-              Diese Nummer stimmt nicht. Bitte alle 8 oder 13 Ziffern prüfen.
-            </p>
-          )}
-        </form>
+          ))}
+        </ul>
       )}
+      <button type="button" onClick={onClose} className={shown.length ? 'btn-primary' : 'btn-secondary'}>
+        Fertig
+      </button>
+
+      {!task && <ManualCode onCode={(code) => void lookup(code)} />}
       <p className="muted text-xs">Neue Produkte werden bei Open Food Facts nachgeschlagen. Übertragen wird nur der Barcode.</p>
     </Sheet>
   );
 }
 
-interface ProductFormProps {
-  initial: { name: string; note: string };
-  hint?: string;
-  onSubmit: (entry: Entry) => void;
+interface ScannedRowProps {
+  item: Item;
+  existed: boolean;
+  onQty: (qty: string) => void;
+  onEdit: () => void;
+  onRemove: () => void;
 }
 
-function ProductForm({ initial, hint, onSubmit }: ProductFormProps) {
-  const [name, setName] = useState(initial.name);
-  const [qty, setQty] = useState('');
-  const [note, setNote] = useState(initial.note);
+function ScannedRow({ item, existed, onQty, onEdit, onRemove }: ScannedRowProps) {
+  const less = stepQty(item.qty, -1);
+  const more = stepQty(item.qty, 1);
+  // Was schon vorher auf der Liste stand, löscht man nicht aus Versehen beim Scannen.
+  const removable = less === null && !existed;
+  return (
+    <li className="flex items-center">
+      <button
+        type="button"
+        onClick={onEdit}
+        aria-label={`${item.name} bearbeiten`}
+        className="flex min-h-16 min-w-0 flex-1 items-center gap-2 py-2 pl-4 text-left active:bg-stone-100 dark:active:bg-stone-800"
+      >
+        <span className="min-w-0">
+          <span className="block leading-snug font-medium break-words">{item.name}</span>
+          {item.note && <span className="muted block text-sm break-words">{item.note}</span>}
+        </span>
+        <Pencil size={16} className="muted shrink-0" aria-hidden />
+      </button>
+      <button
+        type="button"
+        disabled={less === null && !removable}
+        onClick={() => (less === null ? onRemove() : onQty(less))}
+        aria-label={removable ? `${item.name} entfernen` : `${item.name}: weniger`}
+        className="btn-icon disabled:opacity-30"
+      >
+        {removable ? <Trash2 size={20} /> : <Minus size={20} />}
+      </button>
+      <span className="min-w-6 text-center text-lg font-semibold">{item.qty || '1'}</span>
+      <button
+        type="button"
+        disabled={more === null}
+        onClick={() => more !== null && onQty(more)}
+        aria-label={`${item.name}: mehr`}
+        className="btn-icon disabled:opacity-30"
+      >
+        <Plus size={20} />
+      </button>
+    </li>
+  );
+}
+
+interface AskNameProps {
+  text: string;
+  onSubmit: (name: string) => void;
+  onRetry?: () => void;
+  onSkip: () => void;
+}
+
+function AskName({ text, onSubmit, onRetry, onSkip }: AskNameProps) {
+  const [name, setName] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (name.trim()) onSubmit({ name: name.trim(), qty: qty.trim(), note: note.trim() });
+    if (name.trim()) onSubmit(name.trim());
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      {hint && <p role="status">{hint}</p>}
-      <label className="block space-y-1">
-        <span className="font-medium">Artikel</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={MAX_NAME} enterKeyHint="done" className="field" />
-      </label>
-      <label className="block space-y-1">
-        <span className="font-medium">Menge</span>
-        <input
-          value={qty}
-          onChange={(e) => setQty(e.target.value)}
-          maxLength={MAX_QTY}
-          placeholder="z. B. 2 oder 500 g"
-          enterKeyHint="done"
-          className="field"
-        />
-      </label>
-      <label className="block space-y-1">
-        <span className="font-medium">Notiz</span>
-        <input
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          maxLength={200}
-          placeholder="z. B. die laktosefreie"
-          enterKeyHint="done"
-          className="field"
-        />
-      </label>
+    <form onSubmit={submit} className="space-y-3">
+      <p role="status">{text}</p>
+      <input
+        ref={input}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        maxLength={MAX_NAME}
+        aria-label="Name des Produkts"
+        placeholder="Name des Produkts"
+        autoComplete="off"
+        autoCapitalize="sentences"
+        enterKeyHint="done"
+        className="field"
+      />
       <button type="submit" disabled={!name.trim()} className="btn-primary">
-        Zur Liste hinzufügen
+        Hinzufügen
       </button>
+      <div className="flex gap-2">
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="btn-secondary">
+            Nochmals suchen
+          </button>
+        )}
+        <button type="button" onClick={onSkip} className="btn-secondary">
+          Überspringen
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ManualCode({ onCode }: { onCode: (code: string) => void }) {
+  const [text, setText] = useState('');
+  const [invalid, setInvalid] = useState(false);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const code = text.replace(/\D/g, '');
+    if (!isValidBarcode(code)) return setInvalid(true);
+    setText('');
+    onCode(code);
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-1">
+      <label htmlFor="manual-barcode" className="font-medium">
+        Oder Nummer eintippen
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="manual-barcode"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setInvalid(false);
+          }}
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={20}
+          placeholder="8 oder 13 Ziffern"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? 'manual-barcode-error' : undefined}
+          className="field min-w-0 flex-1"
+        />
+        <button type="submit" disabled={!text.trim()} className="btn-secondary w-auto shrink-0">
+          Suchen
+        </button>
+      </div>
+      {invalid && (
+        <p id="manual-barcode-error" role="alert" className="font-medium text-red-700 dark:text-red-300">
+          Diese Nummer stimmt nicht. Bitte alle 8 oder 13 Ziffern prüfen.
+        </p>
+      )}
     </form>
   );
 }
